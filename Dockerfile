@@ -452,7 +452,7 @@ ARG ESBUILD_VERSION="0.28.1"
 #                      infinite-loop DoS fixed only in undici 8, so this is a
 #                      major bump for node-gyp
 ARG NPM_TAR_VERSION="7.5.24"
-ARG NPM_IP_ADDRESS_VERSION="10.7.1"
+ARG NPM_IP_ADDRESS_VERSION="10.7.5"
 ARG NPM_BRACE_EXPANSION_VERSION="5.0.12"
 ARG NPM_UNDICI_VERSION="8.12.3"
 RUN set -eu \
