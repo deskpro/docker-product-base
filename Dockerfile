@@ -436,7 +436,7 @@ COPY --from=node:22.23.5-bookworm /usr/local/bin /usr/local/bin
 COPY --from=node:22.23.5-bookworm /usr/local/lib/node_modules /usr/local/lib/node_modules
 # Upgrade npm -- the npm bundled with node ships a vulnerable picomatch
 # (CVE-2026-33671); this pinned npm pulls the patched picomatch 4.0.4.
-ARG NPM_VERSION="11.19.0"
+ARG NPM_VERSION="11.21.3"
 ARG TSX_VERSION="4.22.4"
 # tsx vendors esbuild; force patched 0.28.1 (GHSA-gv7w-rqvm-qjhr, GHSA-g7r4-m6w7-qqqr)
 ARG ESBUILD_VERSION="0.28.1"
@@ -451,7 +451,7 @@ ARG ESBUILD_VERSION="0.28.1"
 #                      CVE-2026-12151 (DoS), CVE-2026-9679 (CRLF) and an
 #                      infinite-loop DoS fixed only in undici 8, so this is a
 #                      major bump for node-gyp
-ARG NPM_TAR_VERSION="7.5.22"
+ARG NPM_TAR_VERSION="7.5.24"
 ARG NPM_IP_ADDRESS_VERSION="10.7.1"
 ARG NPM_BRACE_EXPANSION_VERSION="5.0.12"
 ARG NPM_UNDICI_VERSION="8.12.3"
