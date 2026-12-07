@@ -436,7 +436,7 @@ COPY --from=node:22.23.5-bookworm /usr/local/bin /usr/local/bin
 COPY --from=node:22.23.5-bookworm /usr/local/lib/node_modules /usr/local/lib/node_modules
 # Upgrade npm -- the npm bundled with node ships a vulnerable picomatch
 # (CVE-2026-33671); this pinned npm pulls the patched picomatch 4.0.4.
-ARG NPM_VERSION="11.19.0"
+ARG NPM_VERSION="11.21.3"
 ARG TSX_VERSION="4.22.4"
 # tsx vendors esbuild; force patched 0.28.1 (GHSA-gv7w-rqvm-qjhr, GHSA-g7r4-m6w7-qqqr)
 ARG ESBUILD_VERSION="0.28.1"
@@ -451,8 +451,8 @@ ARG ESBUILD_VERSION="0.28.1"
 #                      CVE-2026-12151 (DoS), CVE-2026-9679 (CRLF) and an
 #                      infinite-loop DoS fixed only in undici 8, so this is a
 #                      major bump for node-gyp
-ARG NPM_TAR_VERSION="7.5.22"
-ARG NPM_IP_ADDRESS_VERSION="10.7.1"
+ARG NPM_TAR_VERSION="7.5.24"
+ARG NPM_IP_ADDRESS_VERSION="10.7.5"
 ARG NPM_BRACE_EXPANSION_VERSION="5.0.12"
 ARG NPM_UNDICI_VERSION="8.12.3"
 RUN set -eu \
@@ -525,6 +525,67 @@ RUN apt-get update \
     && openssl version -v \
     && dpkg-query -W libssh2-1t64 \
     && dpkg-query -W libheif1 libheif-plugin-dav1d libheif-plugin-libde265
+
+# Second version-pin layer: explicit pins so a stale cached apt layer cannot
+# freeze these at an older point release. All targets are
+# available in trixie/trixie-security and co-install with the layer above.
+# Most are transitive deps (mariadb via default-mysql-client, gpgme via gnupg,
+# krb5 via php --with-kerberos/libkrb5-dev, zstd/shadow via base) so each
+# lockstep sibling set must be pinned together.
+# The -dev pkgs (libkrb5-dev, krb5-multidev, libzstd-dev) are already in the final
+# image via libcurl4-openssl-dev; they are pinned only because their exact-version
+# lockstep with the runtime libs would otherwise make apt fail. Not added here.
+#   mariadb client stack -- 1:11.8.9+ds-0+deb13u1
+#   libgpgme / libgpgmepp -- 1.24.2-3+deb13u1
+#   sudo                  -- 1.9.16p2-3+deb13u5
+#   krb5 stack            -- 1.21.3-5+deb13u2 (libkrb5-dev/krb5-multidev need exact match)
+#   libzstd               -- 1.5.7+dfsg-1+deb13u1
+#   shadow (passwd, login.defs) -- 1:4.17.4-2+deb13u1
+ARG MARIADB_VERSION="1:11.8.9+ds-0+deb13u1"
+ARG GPGME_VERSION="1.24.2-3+deb13u1"
+ARG SUDO_VERSION="1.9.16p2-3+deb13u5"
+ARG KRB5_VERSION="1.21.3-5+deb13u2"
+ARG ZSTD_VERSION="1.5.7+dfsg-1+deb13u1"
+ARG SHADOW_VERSION="1:4.17.4-2+deb13u1"
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    "mariadb-client=${MARIADB_VERSION}" \
+    "mariadb-client-core=${MARIADB_VERSION}" \
+    "mariadb-client-compat=${MARIADB_VERSION}" \
+    "mariadb-common=${MARIADB_VERSION}" \
+    "libmariadb3=${MARIADB_VERSION}" \
+    "libgpgme11t64=${GPGME_VERSION}" \
+    "libgpgmepp6t64=${GPGME_VERSION}" \
+    "sudo=${SUDO_VERSION}" \
+    "libkrb5-3=${KRB5_VERSION}" \
+    "libkrb5support0=${KRB5_VERSION}" \
+    "libk5crypto3=${KRB5_VERSION}" \
+    "libgssapi-krb5-2=${KRB5_VERSION}" \
+    "libgssrpc4t64=${KRB5_VERSION}" \
+    "libkdb5-10t64=${KRB5_VERSION}" \
+    "libkrb5-dev=${KRB5_VERSION}" \
+    "krb5-multidev=${KRB5_VERSION}" \
+    "libzstd1=${ZSTD_VERSION}" \
+    "libzstd-dev=${ZSTD_VERSION}" \
+    "passwd=${SHADOW_VERSION}" \
+    "login.defs=${SHADOW_VERSION}" \
+    && apt-get -y clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && for spec in \
+        "mariadb-client=${MARIADB_VERSION}" "mariadb-client-core=${MARIADB_VERSION}" \
+        "mariadb-client-compat=${MARIADB_VERSION}" "mariadb-common=${MARIADB_VERSION}" \
+        "libmariadb3=${MARIADB_VERSION}" \
+        "libgpgme11t64=${GPGME_VERSION}" "libgpgmepp6t64=${GPGME_VERSION}" \
+        "sudo=${SUDO_VERSION}" \
+        "libkrb5-3=${KRB5_VERSION}" "libkrb5support0=${KRB5_VERSION}" "libk5crypto3=${KRB5_VERSION}" \
+        "libgssapi-krb5-2=${KRB5_VERSION}" "libgssrpc4t64=${KRB5_VERSION}" \
+        "libkdb5-10t64=${KRB5_VERSION}" "libkrb5-dev=${KRB5_VERSION}" "krb5-multidev=${KRB5_VERSION}" \
+        "libzstd1=${ZSTD_VERSION}" "libzstd-dev=${ZSTD_VERSION}" \
+        "passwd=${SHADOW_VERSION}" "login.defs=${SHADOW_VERSION}"; do \
+        pkg="${spec%%=*}"; want="${spec#*=}"; \
+        have="$(dpkg-query -W -f='${Version}' "$pkg")"; \
+        [ "$have" = "$want" ] || { echo "version mismatch: $pkg have=$have want=$want" >&2; exit 1; }; \
+    done
 
 # util-linux stack -- CVE-2026-53612/53613/53614/53615 (low). Fixed in
 # 2.41.5-0+deb13u1. Scoped --only-upgrade (not exact pins) because bsdutils
