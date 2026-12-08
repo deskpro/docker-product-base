@@ -505,16 +505,16 @@ RUN apt-get update \
 #                     CVE-2026-63076 (NULL deref), CVE-2026-18798 (double free)
 #   libssh2 (via libcurl) -- CVE-2026-55200 (use-after-free, PoC exists)
 #   libheif (via libgd3 <- php8.3-gd) -- CVE-2026-62289, CVE-2026-62292
-# Keep OPENSSL_VERSION in step with the libssl-dev version in trixie-security:
-# libssh2-1-dev pulls in libssl-dev, which requires a matching libssl3t64.
-ARG OPENSSL_VERSION="3.5.9-1~deb13u1"
+# The openssl family is intentionally not version-pinned: libssh2-1-dev pulls in
+# libssl-dev, which requires a matching libssl3t64, so these float together to
+# the current trixie-security candidate.
 ARG LIBSSH2_VERSION="1.11.1-1+deb13u2"
 ARG LIBHEIF_VERSION="1.23.6-2~deb13u1"
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    "openssl=${OPENSSL_VERSION}" \
-    "libssl3t64=${OPENSSL_VERSION}" \
-    "openssl-provider-legacy=${OPENSSL_VERSION}" \
+    openssl \
+    libssl3t64 \
+    openssl-provider-legacy \
     "libssh2-1t64=${LIBSSH2_VERSION}" \
     "libssh2-1-dev=${LIBSSH2_VERSION}" \
     "libheif1=${LIBHEIF_VERSION}" \
