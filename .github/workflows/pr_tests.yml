@@ -44,7 +44,14 @@ jobs:
           version: 0.8.14
 
       - name: Build test image
-        run: earthly -P ./test+save-base-image
+        # exporting the image to the runner's Docker daemon occasionally fails
+        # with an EOF from Earthly's local registry, so retry it
+        run: |
+          for attempt in 1 2 3; do
+            earthly -P ./test+save-base-image && exit 0
+            echo "save-base-image failed (attempt $attempt)"
+          done
+          exit 1
 
       - name: Load AppArmor profiles (enforce mode)
         run: |

@@ -34,13 +34,21 @@ describe "AppArmor confinement of PHP" do
     its(:stdout) { should match /^deskpro-container \(enforce\)/ }
   end
 
-  describe file('/etc/php/8.3/fpm/pool.d/01-deskpro.conf') do
-    its(:content) { should match /^\[dp_default\][^\[]*^apparmor_hat = app_pool$/m }
-    its(:content) { should match /^\[dp_internal\][^\[]*^apparmor_hat = app_pool$/m }
-    its(:content) { should match /^\[dp_helpcenter\][^\[]*^apparmor_hat = app_pool$/m }
-    its(:content) { should match /^\[dp_gql\][^\[]*^apparmor_hat = locked_pool$/m }
-    its(:content) { should match /^\[dp_assets\][^\[]*^apparmor_hat = locked_pool$/m }
-    its(:content) { should match /^\[dp_broadcaster\][^\[]*^apparmor_hat = locked_pool$/m }
+  describe "rendered pool config" do
+    # pool name => the apparmor_hat lines inside that pool's [section]
+    let(:hats) do
+      sections = File.read('/etc/php/8.3/fpm/pool.d/01-deskpro.conf').split(/^\[([^\]]+)\]$/)[1..]
+      sections.each_slice(2).each_with_object(Hash.new { |h, k| h[k] = [] }) do |(name, body), h|
+        h[name] += body.scan(/^apparmor_hat = (\S+)$/).flatten
+      end
+    end
+
+    %w[dp_default dp_internal dp_helpcenter].each do |pool|
+      it("puts #{pool} in app_pool") { expect(hats[pool]).to eq ['app_pool'] }
+    end
+    %w[dp_gql dp_assets dp_broadcaster].each do |pool|
+      it("puts #{pool} in locked_pool") { expect(hats[pool]).to eq ['locked_pool'] }
+    end
   end
 
   describe command('cat "/proc/$(cat /run/php-fpm.pid)/attr/current"') do

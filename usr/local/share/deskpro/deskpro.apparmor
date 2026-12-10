@@ -161,6 +161,9 @@ profile deskpro-php-fpm flags=(attach_disconnected,mediate_deleted) {
   deny @{dp_php_writable} mx,
   deny @{dp_php_never_write} wl,
   /usr/lib/php/*/*.so mr,
+  # anonymous shared memory (OPcache, the FPM scoreboard) is backed by an
+  # unnamed file that attach_disconnected reports as "/"
+  / rw,
   network inet,
   network inet6,
   network unix,
@@ -212,6 +215,9 @@ profile deskpro-php-fpm flags=(attach_disconnected,mediate_deleted) {
     deny @{dp_php_writable} mx,
     deny @{dp_php_never_write} wl,
     /usr/lib/php/*/*.so mr,
+    # anonymous shared memory (OPcache, the FPM scoreboard) is backed by an
+    # unnamed file that attach_disconnected reports as "/"
+    / rw,
     network inet,
     network inet6,
     network unix,
@@ -221,6 +227,9 @@ profile deskpro-php-fpm flags=(attach_disconnected,mediate_deleted) {
     # --- end shared PHP rules ---
 
     /usr/sbin/php-fpm8.3 mr,
+    # requests arrive on, and responses go back over, connections accepted
+    # on the pool socket, which AppArmor mediates by the socket's path
+    /run/php_fpm_*.sock rw,
     signal (receive) peer=deskpro-php-fpm,
     signal (send,receive) peer=deskpro-php-fpm//app_pool,
     ptrace (readby,tracedby) peer=deskpro-php-fpm,
@@ -241,6 +250,9 @@ profile deskpro-php-fpm flags=(attach_disconnected,mediate_deleted) {
     deny @{dp_php_writable} mx,
     deny @{dp_php_never_write} wl,
     /usr/lib/php/*/*.so mr,
+    # anonymous shared memory (OPcache, the FPM scoreboard) is backed by an
+    # unnamed file that attach_disconnected reports as "/"
+    / rw,
     network inet,
     network inet6,
     network unix,
@@ -250,6 +262,9 @@ profile deskpro-php-fpm flags=(attach_disconnected,mediate_deleted) {
     # --- end shared PHP rules ---
 
     /usr/sbin/php-fpm8.3 mr,
+    # requests arrive on, and responses go back over, connections accepted
+    # on the pool socket, which AppArmor mediates by the socket's path
+    /run/php_fpm_*.sock rw,
     signal (receive) peer=deskpro-php-fpm,
     signal (send,receive) peer=deskpro-php-fpm//locked_pool,
     ptrace (readby,tracedby) peer=deskpro-php-fpm,
@@ -271,6 +286,9 @@ profile deskpro-php-cli flags=(attach_disconnected,mediate_deleted) {
   deny @{dp_php_writable} mx,
   deny @{dp_php_never_write} wl,
   /usr/lib/php/*/*.so mr,
+  # anonymous shared memory (OPcache, the FPM scoreboard) is backed by an
+  # unnamed file that attach_disconnected reports as "/"
+  / rw,
   network inet,
   network inet6,
   network unix,
