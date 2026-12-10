@@ -43,7 +43,7 @@ The entrypoint is [`usr/local/sbin/entrypoint.sh`](../../usr/local/sbin/entrypoi
 
 | Script | What it does |
 | --- | --- |
-| `00-env.sh` | Creates log files with the right group ownership so vector can read them. Sets `VECTOR_MARKER` (used by vector to differentiate log streams). Initialises the cron status file. |
+| `00-env.sh` | Creates log files with the right group ownership so vector can read them, via `safe-log-file` so root never writes through a link planted in a service-owned log directory. Sets `VECTOR_MARKER` (used by vector to differentiate log streams). Initialises the cron status file. |
 | `01-backwards-compat.sh` | Maps legacy env var names to their current equivalents and symlinks legacy `config.custom.php` locations for OPC-era deployments. |
 | `05-opc.sh` | Sets reverse-proxy-header defaults for the OPC deployment model and extracts DB connection info from config formats when present. |
 | `10-container-config.sh` | Materialises every env var in `container-var-reference.json` to `/run/container-config/<name>`. Handles `_B64` (base64), `_ESC` (escape sequence), and `_FILE` (path-to-secret) suffixes. Reads `/run/secrets/*` for Docker Swarm / Kubernetes secrets. |
