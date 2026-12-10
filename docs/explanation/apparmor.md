@@ -39,7 +39,7 @@ flowchart TB
 | `deskpro-php-fpm` | The php-fpm master. Also workers of any pool without an `apparmor_hat` (for example pools an operator adds through `/deskpro/config/php-fpm.d/`). | `@{dp_fpm_exec}` |
 | `deskpro-php-fpm//app_pool` | Workers of pools with `apparmor_hat = app_pool`: `dp_default`, `dp_internal`, `dp_helpcenter`. | `@{dp_fpm_exec}`: `pdftotext` only. No shell. |
 | `deskpro-php-fpm//locked_pool` | Workers of pools with `apparmor_hat = locked_pool`: `dp_gql`, `dp_assets`, `dp_broadcaster`. These pools also disable `exec()` and similar functions. | Nothing. |
-| `deskpro-php-cli` | Every `php` process: cron and queue workers, email collect/process, installer and migrations, boot helpers such as `dump-cfg`, and anything run through `exec`/`bash`. | `@{dp_cli_exec}`: `php`, `sh`/`dash`, `env`, `stty`/`tput`, `pdftotext`, `mysql`, `gzip`. |
+| `deskpro-php-cli` | Every `php` process: cron and queue workers, email collect/process, installer and migrations, boot helpers such as `dump-cfg`, and `php` run from a shell opened with `exec`/`bash`. Not a `php` that `docker exec` starts directly (see below). | `@{dp_cli_exec}`: `php`, `sh`/`dash`, `env`, `stty`/`tput`, `pdftotext`, `mysql`, `gzip`. |
 
 Each pool's stanza in [`01-deskpro.conf.tmpl`](../../etc/php/8.3/fpm/pool.d/01-deskpro.conf.tmpl) picks its profile: `{{ template "app_pool" }}`, or `{{ template "no_exec_pool" }}`, which writes both the `disable_functions` line and `apparmor_hat = locked_pool`, so the two can't drift apart. A pool that uses neither (a new pool, or one an operator adds) keeps its workers in `deskpro-php-fpm`.
 
@@ -74,6 +74,7 @@ The allowlists were built from a survey of the `deskpro-product` code (every `pr
 ### What these profiles can't stop
 
 - **Interpreted code from writable directories.** AppArmor controls `exec` and `mmap`, not what PHP `include`s. The app compiles caches into `dpv5/var/kernel_cache` and `bootstrap/cache` and includes them, so those paths must stay writable. A PHP-level attacker who can write there can persist PHP code. `dpv5/var` is shared by the web pools and php CLI, so PHP planted there by a compromised web worker later runs under `deskpro-php-cli`, with the CLI exec allowlist (`sh`, `php`, `mysql` …) rather than the web pool's. The CLI-only caches in `@{dp_cli_writable}` don't have this problem. Closing this needs the product to pre-warm those caches at build time and move them read-only (`DPC_IS_READ_ONLY_FS`); then they can be moved from `@{dp_php_writable}` to `@{dp_php_never_write}`.
+- **A `php` started directly by `docker exec` or `kubectl exec`** (`docker exec <c> php bin/console …`). The runtime puts the process it starts straight into `deskpro-container` (`aa_change_onexec`), so the `Px` rule that would move it into `deskpro-php-cli` never applies, and it runs with `docker-default`'s freedom. Anyone who can do this already controls the container, so it gives nothing to an attacker inside PHP. To keep operator commands confined, start them through a shell: `docker exec <c> sh -c 'php …'`, or from `exec bash`.
 - **Anything PHP can already do in-process**, such as reading `config.php` and the secrets in `/run/container-config`, or talking to the database and network.
 - **Network egress.** That is the [smokescreen](../reference/environment-variables.md#egress-proxy) egress proxy's job.
 

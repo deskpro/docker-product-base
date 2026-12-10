@@ -37,8 +37,11 @@
 #                               Which pool gets which is set in
 #                               /etc/php/8.3/fpm/pool.d/01-deskpro.conf.tmpl.
 #   deskpro-php-cli             every `php` command: cron, email workers,
-#                               installer/migrations, boot helpers and
-#                               anything an operator runs via exec/bash.
+#                               installer/migrations, boot helpers and php
+#                               run from a shell an operator opens with
+#                               exec/bash. Not a php that `docker exec` /
+#                               `kubectl exec` starts directly (see
+#                               docs/explanation/apparmor.md).
 #
 # The rules for PHP are:
 #   * PHP may READ anything except a few kernel interfaces.
