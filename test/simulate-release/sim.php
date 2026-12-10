@@ -122,6 +122,12 @@ EOT);
      *
      * `write_denied_dir` is created world-writable by the spec, so only
      * AppArmor (not file permissions) can stop the write.
+     *
+     * Functions that some pools disable are looked up and called by name
+     * at runtime. OPcache shares compiled scripts between pools: a direct
+     * call compiled in a pool where the function exists crashes the worker
+     * (SIGSEGV) in a pool that disabled it, and the optimizer folds
+     * function_exists() into a compile-time constant.
      */
     public static function apparmorProbe(): array
     {
@@ -133,11 +139,15 @@ EOT);
             }
         }
 
-        $run = static function (array $argv): ?bool {
-            if (!function_exists('proc_open')) {
+        $defined = array_flip(get_defined_functions()['internal']);
+
+        $run = static function (array $argv) use ($defined): ?bool {
+            $procOpen = 'proc_open';
+            $procClose = 'proc_close';
+            if (!isset($defined[$procOpen], $defined[$procClose])) {
                 return null;
             }
-            $p = @proc_open($argv, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            $p = @$procOpen($argv, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
             if (!is_resource($p)) {
                 return false;
             }
@@ -146,14 +156,15 @@ EOT);
             stream_get_contents($pipes[2]);
             fclose($pipes[1]);
             fclose($pipes[2]);
-            return proc_close($p) === 0;
+            return $procClose($p) === 0;
         };
 
         $shell = null;
-        if (function_exists('exec')) {
+        $exec = 'exec';
+        if (isset($defined[$exec])) {
             $out = [];
             $rc = 1;
-            @exec('echo probe', $out, $rc);
+            @$exec('echo probe', $out, $rc);
             $shell = $rc === 0 && $out === ['probe'];
         }
 
