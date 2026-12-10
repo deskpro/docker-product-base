@@ -1,0 +1,89 @@
+#!/usr/bin/perl
+#######################################################################
+# Root-safe log file writes for directories that unprivileged users
+# own (e.g. /var/log/php is owned by dp_app).
+#
+# A plain shell redirect run as root follows a symlink or hardlink the
+# directory owner planted, letting them overwrite any file in the
+# container. Every open here refuses symlinks (O_NOFOLLOW), requires a
+# regular file with one link, and checks the opened file is really at
+# the requested path, so a swapped parent directory can't redirect it.
+#
+#   safe-log-file init <path> <line> [owner:group]
+#     Truncate (or create) <path> and write <line>.
+#
+#   safe-log-file rotate <path> <line>
+#     Copy <path> to <path>.1, truncate <path> and write <line>.
+#######################################################################
+
+use strict;
+use warnings;
+use Fcntl qw(O_RDWR O_WRONLY O_CREAT O_EXCL O_TRUNC O_NOFOLLOW O_NONBLOCK S_ISREG);
+
+sub fail { print STDERR "safe-log-file: $_[0]\n"; exit 1; }
+
+sub is_safe {
+    my ($fh, $path) = @_;
+    my @st = stat($fh) or return 0;
+    return 0 unless S_ISREG($st[2]) && $st[3] == 1;
+    my $real = readlink('/proc/self/fd/' . fileno($fh));
+    return defined($real) && $real eq $path;
+}
+
+sub open_existing {
+    my ($path, $flags) = @_;
+    sysopen(my $fh, $path, $flags | O_NOFOLLOW | O_NONBLOCK) or return undef;
+    return $fh if is_safe($fh, $path);
+    close($fh);
+    return undef;
+}
+
+# Truncate a safe existing file in place (keeps its owner and mode, and
+# any writer's open handle); anything else is unlinked and recreated.
+sub open_for_write {
+    my ($path) = @_;
+    my $fh = open_existing($path, O_WRONLY);
+    if ($fh) {
+        truncate($fh, 0) or fail("truncate $path: $!");
+        return $fh;
+    }
+    unlink($path);
+    sysopen($fh, $path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644) or fail("create $path: $!");
+    is_safe($fh, $path) or fail("$path changed while it was being created");
+    return $fh;
+}
+
+sub set_owner {
+    my ($fh, $path, $owner) = @_;
+    return unless defined $owner;
+    my ($user, $group) = split(/:/, $owner, 2);
+    my $uid = getpwnam($user);
+    my $gid = defined $group ? getgrnam($group) : -1;
+    fail("unknown owner $owner") unless defined $uid && defined $gid;
+    chown($uid, $gid, $fh) or fail("chown $path: $!");
+}
+
+my ($cmd, $path, $line, $owner) = @ARGV;
+fail('usage: safe-log-file init|rotate <path> <line> [owner:group]')
+    unless defined $cmd && defined $path && defined $line && $path =~ m{^/};
+
+if ($cmd eq 'init') {
+    my $fh = open_for_write($path);
+    set_owner($fh, $path, $owner);
+    syswrite($fh, "$line\n") // fail("write $path: $!");
+    close($fh);
+} elsif ($cmd eq 'rotate') {
+    my $src = open_existing($path, O_RDWR) or fail("refusing to rotate $path: not a plain file at that path");
+    my $dst = open_for_write("$path.1");
+    my $buf;
+    while ((my $n = sysread($src, $buf, 1 << 16)) > 0) {
+        syswrite($dst, $buf) // fail("write $path.1: $!");
+    }
+    close($dst);
+    truncate($src, 0) or fail("truncate $path: $!");
+    sysseek($src, 0, 0);
+    syswrite($src, "$line\n") // fail("write $path: $!");
+    close($src);
+} else {
+    fail("unknown command $cmd");
+}

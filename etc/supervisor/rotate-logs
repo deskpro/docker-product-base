@@ -22,13 +22,13 @@ while read -r header; do
   find /var/log -type f -name '*.log' -size +15M -not -path /var/log/docker-logs | while read f; do
     echo "Rotating $f ($(stat -c%s "$f"))" >&2
 
-    # Copy this file then truncate it below (i.e. analogous to logrotate copytruncate)
-    copy "$f" "$f.1"
-
+    # Copy this file to $f.1 then truncate it (i.e. analogous to logrotate copytruncate).
+    # This runs as root over directories the service users own, so it goes through
+    # safe-log-file rather than cp and a redirect, which would follow planted links.
     # Vector uses the first line to determine if a file was changed
     # So this first line would change (new time) so Vector knows to re-process the file
     # (VECTOR_MARKER is used from our transformations to know we can ignore the line itself)
-    echo "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] Log file started: $f -- ${VECTOR_MARKER}" > "$f"
+    /usr/local/sbin/safe-log-file rotate "$f" "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] Log file started: $f -- ${VECTOR_MARKER}" >&2 || true
   done
 
   printf "RESULT 2\nOK"
