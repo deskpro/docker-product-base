@@ -320,6 +320,13 @@ test-apparmor-profile:
         && apparmor_parser --names /usr/local/share/deskpro/deskpro.apparmor | sort > /tmp/profiles \
         && printf '%s\n' deskpro-container deskpro-php-cli deskpro-php-fpm 'deskpro-php-fpm//app_pool' 'deskpro-php-fpm//locked_pool' > /tmp/expected \
         && diff /tmp/expected /tmp/profiles
+    # the "shared PHP rules" block is copied into every PHP profile: all four
+    # copies must be identical, so a rule changed in one copy can't silently
+    # leave another profile looser
+    RUN mkdir /tmp/shared \
+        && awk '/# --- end shared PHP rules ---/{f=0; next} f{sub(/^[ \t]+/, ""); print > ("/tmp/shared/block" n)} /# --- shared PHP rules/{n++; f=1}' /usr/local/share/deskpro/deskpro.apparmor \
+        && [ "$(ls /tmp/shared | wc -l)" -eq 4 ] \
+        && for i in 2 3 4; do diff /tmp/shared/block1 "/tmp/shared/block$i" || exit 1; done
 
 # Built on top of the product base image, this just adds test sources
 # and simulation sources used when testing various container features.

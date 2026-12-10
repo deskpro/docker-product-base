@@ -43,14 +43,41 @@ apparmor_main() {
       ;;
   esac
 
+  if [ -n "$label" ] && [ "$label" != "unconfined" ]; then
+    boot_log_message INFO "[apparmor] Confined by $label"
+  fi
   if [ "$PHP_FPM_APPARMOR_HATS" == "true" ]; then
-    boot_log_message INFO "[apparmor] PHP-FPM pools will switch into their per-pool profiles (PHP_FPM_APPARMOR_HATS=$setting, confined by ${label:-<none>})"
+    boot_log_message INFO "[apparmor] PHP-FPM pools will switch into their per-pool profiles (PHP_FPM_APPARMOR_HATS=$setting)"
   elif [ -n "$label" ] && [ "$label" != "unconfined" ]; then
-    boot_log_message INFO "[apparmor] Confined by $label (not deskpro-container) - PHP-FPM per-pool profiles disabled"
+    boot_log_message INFO "[apparmor] PHP-FPM per-pool profiles disabled (PHP_FPM_APPARMOR_HATS=$setting)"
+  fi
+
+  if [ "$label" == "deskpro-container" ]; then
+    apparmor_check_blobs_path
   fi
   # Deliberately not written back to /run/container-config: that directory
   # survives a restart, and the next boot must re-read the operator's value
   # (default auto), not this resolved one.
+}
+
+#######################################################################
+# The policy only lets PHP write attachments under @{dp_blobs}, which is
+# the default DESKPRO_BLOBS_PATH. A custom path would make every
+# filesystem attachment write fail, and the denials are only logged on
+# the host, so say so here.
+#######################################################################
+apparmor_check_blobs_path() {
+  local default_path="/srv/deskpro/INSTANCE_DATA/attachments"
+  local blobs_path
+  blobs_path="$(container-var DESKPRO_BLOBS_PATH --not-empty --default "$default_path")"
+  blobs_path="${blobs_path%/}"
+
+  case "$blobs_path" in
+    "$default_path"|"$default_path"/*) ;;
+    *)
+      boot_log_message WARNING "[apparmor] DESKPRO_BLOBS_PATH=$blobs_path is not under $default_path, the only attachments path the AppArmor policy lets PHP write. If attachments are stored on the filesystem, set @{dp_blobs} in deskpro.apparmor to match and reload the policy on the host, or every attachment write will fail."
+      ;;
+  esac
 }
 
 #######################################################################
@@ -71,4 +98,4 @@ apparmor_current_label() {
 }
 
 apparmor_main
-unset apparmor_main apparmor_current_label
+unset apparmor_main apparmor_check_blobs_path apparmor_current_label

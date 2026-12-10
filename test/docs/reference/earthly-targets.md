@@ -26,7 +26,7 @@ The repo-root [`Earthfile`](../../../Earthfile) only builds the production image
 | `+test-serverspec-web` | `spec/always/`, `spec/default_web/` | None beyond the base image. Runs twice, separated by a restart. |
 | `+test-serverspec-opc` | `spec/scenarios/bc_opc_2_8/01_opc_bc.rb` + `spec/always/` + `spec/default_web/` | Sets `OPC_VERSION=2.8.0`. Mounts `spec/scenarios/bc_opc_2_8/deskpro_dir` as `/deskpro` and `test_helper_tools` for config-value extraction. |
 | `+test-serverspec-simple-cases` | `spec/cases/simple/*` | None. Runs once. |
-| `+test-apparmor-profile` | None | Compiles `/usr/local/share/deskpro/deskpro.apparmor` with `apparmor_parser` and checks the profile names. Earthly can't load profiles into a kernel; enforcement (`spec/scenarios/apparmor/`) runs in the `AppArmor enforcement` GitHub Actions job instead. |
+| `+test-apparmor-profile` | None | Compiles `/usr/local/share/deskpro/deskpro.apparmor` with `apparmor_parser`, checks the profile names, and checks that the four copies of the shared PHP rules are identical. Earthly can't load profiles into a kernel; enforcement (`spec/scenarios/apparmor*/`) runs in the `AppArmor enforcement` GitHub Actions job instead. |
 
 ## Scenario targets
 

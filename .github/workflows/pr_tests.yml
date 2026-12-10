@@ -58,16 +58,56 @@ jobs:
           [ "$(cat /sys/module/apparmor/parameters/enabled)" = "Y" ]
           sudo apparmor_parser -r -W usr/local/share/deskpro/deskpro.apparmor
 
+      - name: Start confined containers
+        run: |
+          img=deskpro/docker-product-base:test
+          docker run -d --name test --security-opt apparmor=deskpro-container $img web
+          docker run -d --name test-hats-off --security-opt apparmor=deskpro-container \
+            -e PHP_FPM_APPARMOR_HATS=FALSE -e DESKPRO_BLOBS_PATH=/srv/deskpro/custom-attachments $img web
+          docker run -d --name test-hat-override --security-opt apparmor=deskpro-container \
+            -e PHP_FPM_APPARMOR_HATS=bogus -e 'PHP_FPM_DP_DEFAULT_OVERRIDES=apparmor_hat = locked_pool' $img web
+
       - name: Run specs under deskpro-container
         run: |
-          docker run -d --name test --security-opt apparmor=deskpro-container deskpro/docker-product-base:test web
           # default_apparmor_spec asserts the unconfined defaults, so it is the one spec skipped here
           docker exec test /bin/sh -c 'cd /test/serverspec && rspec spec/always spec/default_web spec/scenarios/apparmor --exclude-pattern "**/default_apparmor_spec.rb"'
+
+      - name: Run specs with PHP_FPM_APPARMOR_HATS=FALSE
+        if: ${{ !cancelled() }}
+        run: docker exec test-hats-off /bin/sh -c 'cd /test/serverspec && rspec spec/scenarios/apparmor_hats_off'
+
+      - name: Run specs with an apparmor_hat override
+        if: ${{ !cancelled() }}
+        run: docker exec test-hat-override /bin/sh -c 'cd /test/serverspec && rspec spec/scenarios/apparmor_hat_override'
+
+      # TEMPORARY: evidence for whether the profile transitions work under
+      # no-new-privileges. Reports only; never fails the job.
+      - name: Try no-new-privileges (report only)
+        if: always()
+        continue-on-error: true
+        run: |
+          img=deskpro/docker-product-base:test
+          for hats in auto false; do
+            name=test-nnp-$hats
+            docker run -d --name $name --security-opt apparmor=deskpro-container --security-opt no-new-privileges \
+              -e PHP_FPM_APPARMOR_HATS=$hats $img web
+            sleep 30
+            echo "===== no-new-privileges, PHP_FPM_APPARMOR_HATS=$hats"
+            docker ps -a --filter name=$name --format '{{.Status}}'
+            docker exec $name sh -c 'cat /proc/1/attr/current; echo; for p in $(pgrep -f php-fpm); do echo "$p $(tr -d "\0" < /proc/$p/attr/current) $(tr -d "\0" < /proc/$p/cmdline)"; done' || true
+            docker exec $name sh -c 'curl -s -o /dev/null -w "dp_default HTTP %{http_code}\n" http://127.0.0.1/apparmor-probe; php -v >/dev/null && echo "php CLI ok" || echo "php CLI failed: $?"' || true
+            docker exec $name sh -c 'tail -n 20 /var/log/supervisor/php_fpm.log /var/log/php/fpm_error.log' || true
+            docker logs $name 2>&1 | tail -n 15
+          done
+          sudo dmesg | grep -iE 'apparmor=.*(no new privs|nnp)|no_new_privs' || echo "no nnp-related AppArmor messages"
 
       - name: Show AppArmor denials and container logs
         if: always()
         run: |
-          sudo dmesg | grep -i 'apparmor=' || echo "no AppArmor messages"
-          docker logs test || true
-          # vector ships logs with a delay, so also read the newest lines in place
-          docker exec test sh -c 'for f in /var/log/nginx/*.log /var/log/php/*.log /var/log/supervisor/php_fpm.log; do echo "== $f"; tail -n 40 "$f"; done' || true
+          sudo dmesg | grep -iE 'apparmor=|segfault' || echo "no AppArmor messages"
+          for c in test test-hats-off test-hat-override; do
+            echo "########## $c"
+            docker logs $c 2>&1 | tail -n 60 || true
+            # vector ships logs with a delay, so also read the newest lines in place
+            docker exec $c sh -c 'for f in /var/log/nginx/*.log /var/log/php/*.log /var/log/supervisor/php_fpm.log; do echo "== $f"; tail -n 40 "$f"; done' || true
+          done

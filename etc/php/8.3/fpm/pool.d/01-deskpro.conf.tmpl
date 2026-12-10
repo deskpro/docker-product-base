@@ -26,11 +26,28 @@ env[DP_FPM_POOL] = {{.}}
 php_admin_value[max_execution_time] = 60
 php_admin_value[display_errors] = Off
 php_admin_value[display_startup_errors] = Off
-{{- if conv.ToBool (getenv "PHP_FPM_APPARMOR_HATS" "false") }}
-; move this pool's workers into an AppArmor child profile of deskpro-php-fpm
-; (see /usr/local/share/deskpro/deskpro.apparmor and 16-apparmor.sh). The pools
-; that already disable exec() & co get the profile that can't execute anything.
-apparmor_hat = {{ if or (eq . "dp_gql") (eq . "dp_assets") (eq . "dp_broadcaster") }}locked_pool{{ else }}app_pool{{ end }}
+{{- end -}}
+
+{{/*
+  Each pool picks one of these two. app_pool may run pdftotext. no_exec_pool
+  disables exec() & co and puts the workers in the AppArmor profile that can't
+  execute anything, so the two always go together. A pool that uses neither
+  keeps its workers in the deskpro-php-fpm profile.
+*/}}
+{{ define "app_pool" -}}
+{{ template "apparmor_hat" "app_pool" }}
+{{- end -}}
+
+{{ define "no_exec_pool" -}}
+php_admin_value[disable_functions] = system, exec, shell_exec, passthru, phpinfo, popen, proc_open, fopen_with_path, dbase_open, move_uploaded_file, posix_mkfifo
+{{ template "apparmor_hat" "locked_pool" }}
+{{- end -}}
+
+{{ define "apparmor_hat" -}}
+{{ if conv.ToBool (getenv "PHP_FPM_APPARMOR_HATS" "false") -}}
+; move this pool's workers into deskpro-php-fpm//{{ . }} (see
+; /usr/local/share/deskpro/deskpro.apparmor and 16-apparmor.sh)
+apparmor_hat = {{ . }}
 {{- end }}
 {{- end -}}
 
@@ -46,6 +63,7 @@ pm = {{ getenv "PHP_FPM_DP_DEFAULT_PM_TYPE" (getenv "PHP_FPM_PM_TYPE" "ondemand"
 pm.max_children = {{ getenv "PHP_FPM_DP_DEFAULT_MAX_CHILDREN" "20" }}
 pm.process_idle_timeout = 15s
 pm.max_requests=1000
+{{ template "app_pool" }}
 {{ getenv "PHP_FPM_POOL_OVERRIDES" }}
 {{ getenv "PHP_FPM_DP_DEFAULT_OVERRIDES" }}
 
@@ -56,6 +74,7 @@ pm = {{ getenv "PHP_FPM_DP_INTERNAL_PM_TYPE" (getenv "PHP_FPM_PM_TYPE" "ondemand
 pm.max_children = {{ getenv "PHP_FPM_DP_INTERNAL_MAX_CHILDREN" "1000" }}
 pm.process_idle_timeout = 15s
 pm.max_requests=1000
+{{ template "app_pool" }}
 {{ getenv "PHP_FPM_POOL_OVERRIDES" }}
 {{ getenv "PHP_FPM_DP_INTERNAL_OVERRIDES" }}
 
@@ -66,7 +85,7 @@ pm = {{ getenv "PHP_FPM_DP_GQL_PM_TYPE" (getenv "PHP_FPM_PM_TYPE" "ondemand") }}
 pm.max_children = {{ getenv "PHP_FPM_DP_GQL_MAX_CHILDREN" "20" }}
 pm.process_idle_timeout = 15s
 pm.max_requests=1000
-php_admin_value[disable_functions] = system, exec, shell_exec, passthru, phpinfo, popen, proc_open, fopen_with_path, dbase_open, move_uploaded_file, posix_mkfifo
+{{ template "no_exec_pool" }}
 {{ getenv "PHP_FPM_POOL_OVERRIDES" }}
 {{ getenv "PHP_FPM_DP_GQL_OVERRIDES" }}
 
@@ -77,6 +96,7 @@ pm = {{ getenv "PHP_FPM_DP_HELPCENTER_PM_TYPE" (getenv "PHP_FPM_PM_TYPE" "ondema
 pm.max_children = {{ getenv "PHP_FPM_DP_HELPCENTER_MAX_CHILDREN" "20" }}
 pm.process_idle_timeout = 15s
 pm.max_requests=1000
+{{ template "app_pool" }}
 {{ getenv "PHP_FPM_POOL_OVERRIDES" }}
 {{ getenv "PHP_FPM_DP_HELPCENTER_OVERRIDES" }}
 
@@ -88,7 +108,7 @@ pm.max_children = {{ getenv "PHP_FPM_DP_ASSETS_MAX_CHILDREN" "20" }}
 pm.process_idle_timeout = 15s
 pm.max_requests=1000
 php_admin_flag[file_uploads] = false
-php_admin_value[disable_functions] = system, exec, shell_exec, passthru, phpinfo, popen, proc_open, fopen_with_path, dbase_open, move_uploaded_file, posix_mkfifo
+{{ template "no_exec_pool" }}
 {{ getenv "PHP_FPM_POOL_OVERRIDES" }}
 {{ getenv "PHP_FPM_DP_ASSETS_OVERRIDES" }}
 
@@ -104,7 +124,7 @@ php_admin_value[max_execution_time] = 65
 php_admin_value[post_max_size] = 2M
 php_admin_flag[file_uploads] = false
 php_admin_value[max_input_time] = 10
-php_admin_value[disable_functions] = system, exec, shell_exec, passthru, phpinfo, popen, proc_open, fopen_with_path, dbase_open, move_uploaded_file, posix_mkfifo
+{{ template "no_exec_pool" }}
 {{ getenv "PHP_FPM_POOL_OVERRIDES" }}
 {{ getenv "PHP_FPM_DP_BROADCASTER_OVERRIDES" }}
 

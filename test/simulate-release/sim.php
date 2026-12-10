@@ -37,7 +37,8 @@ class DeskproSimulateRelease
         // answered on any path prefix, so tests can reach every FPM pool
         // (e.g. /sys/services/apparmor-probe is served by dp_internal)
         if (str_ends_with(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/', '/apparmor-probe')) {
-            $this->sendJson(json_encode(static::apparmorProbe(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            $write = array_values(array_filter((array)($_GET['write'] ?? []), 'is_string'));
+            $this->sendJson(json_encode(static::apparmorProbe($write), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
             return;
         }
 
@@ -123,13 +124,17 @@ EOT);
      * `write_denied_dir` is created world-writable by the spec, so only
      * AppArmor (not file permissions) can stop the write.
      *
+     * `exec` tries each program in a fixed table. `write` tries to open each
+     * of $writePaths for writing (without changing an existing file, and
+     * removing it again if the probe created it).
+     *
      * Functions that some pools disable are looked up and called by name
      * at runtime. OPcache shares compiled scripts between pools: a direct
      * call compiled in a pool where the function exists crashes the worker
      * (SIGSEGV) in a pool that disabled it, and the optimizer folds
      * function_exists() into a compile-time constant.
      */
-    public static function apparmorProbe(): array
+    public static function apparmorProbe(array $writePaths = []): array
     {
         $label = '';
         foreach (['/proc/self/attr/apparmor/current', '/proc/self/attr/current'] as $f) {
@@ -176,6 +181,30 @@ EOT);
             return $ok;
         };
 
+        $canOpenForWrite = static function (string $path): bool {
+            $existed = file_exists($path);
+            $fh = @fopen($path, 'c');
+            if ($fh === false) {
+                return false;
+            }
+            fclose($fh);
+            if (!$existed) {
+                @unlink($path);
+            }
+            return true;
+        };
+
+        $programs = [
+            'pdftotext' => ['/usr/bin/pdftotext', '-v'],
+            'php' => ['/usr/bin/php', '-v'],
+            'sh' => ['/bin/sh', '-c', 'exit 0'],
+            'env' => ['/usr/bin/env'],
+            'mariadb' => ['/usr/bin/mariadb', '--version'],
+            'gzip' => ['/bin/gzip', '--version'],
+            'bash' => ['/bin/bash', '-c', 'exit 0'],
+            'id' => ['/usr/bin/id'],
+        ];
+
         return [
             'sapi' => PHP_SAPI,
             'pool' => getenv('DP_FPM_POOL') ?: null,
@@ -185,6 +214,8 @@ EOT);
             'exec_not_allowlisted' => $run(['/usr/bin/id']),
             'write_tmp' => $write('/tmp/apparmor-probe-' . getmypid()),
             'write_denied_dir' => $write('/srv/deskpro/apparmor-probe/probe-' . getmypid()),
+            'exec' => array_map($run, $programs),
+            'write' => array_combine($writePaths, array_map($canOpenForWrite, $writePaths)) ?: [],
         ];
     }
 

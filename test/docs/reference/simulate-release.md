@@ -32,7 +32,7 @@ Served by nginx → PHP-FPM → `serve/www/index.php` → `DeskproSimulateReleas
 | `/phpinfo` | Full `phpinfo()` output. Useful for inspecting effective PHP settings under FPM. |
 | `/api/v2/helpdesk/discover` | JSON matching the real discover endpoint's shape. Used by `healthcheck --test-discover`. |
 | `/dump-config` | JSON dump of the Deskpro config PHP file, so tests can assert config-templating outcomes. |
-| `…/apparmor-probe` | JSON from `DeskproSimulateRelease::apparmorProbe()`: the AppArmor label, FPM pool, and whether a shell, `pdftotext`, a non-allowlisted program and writes to `/tmp` and `/srv/deskpro/apparmor-probe/` succeed. Answered on any path prefix so every pool can be probed (e.g. `/sys/services/apparmor-probe` → `dp_internal`, `/agent-api/apparmor-probe` → `dp_gql`). The CLI calls the same method via `php -r`. |
+| `…/apparmor-probe` | JSON from `DeskproSimulateRelease::apparmorProbe()`: the AppArmor label, FPM pool, whether each program in a fixed table (`exec`) runs, and whether each path given as `?write[]=<path>` can be opened for writing (`write`; an existing file is not changed, and a file the probe creates is removed again). Answered on any path prefix so every pool can be probed; the URL for each pool is in `spec/scenarios/apparmor/apparmor_helper.rb`. The CLI calls the same method via `php -r`, with the paths as arguments. |
 
 ### Conditional response codes
 
