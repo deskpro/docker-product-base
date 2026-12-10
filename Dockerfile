@@ -79,6 +79,7 @@ RUN [ -z "$PHP_SOURCE_VERSION" ] || { \
     libxml2-dev libssl-dev libsqlite3-dev libcurl4-openssl-dev libonig-dev \
     libzip-dev zlib1g-dev libgd-dev libkrb5-dev libldap-dev libsasl2-dev \
     libicu-dev libargon2-dev libsodium-dev libxslt1-dev libreadline-dev libffi-dev \
+    libapparmor-dev \
     && rm -rf /var/lib/apt/lists/*; \
     }
 
@@ -134,6 +135,8 @@ RUN [ -z "$PHP_SOURCE_VERSION" ] || { \
     && EXTENSION_DIR=/usr/lib/php/20230831 ./configure $php_flags \
     --sysconfdir=/etc/php/8.3/fpm --with-config-file-path=/etc/php/8.3/fpm --with-config-file-scan-dir=/etc/php/8.3/fpm/conf.d \
     --disable-cli --enable-fpm --with-fpm-user=www-data --with-fpm-group=www-data \
+    # apparmor_hat support, as in the Debian/SURY php-fpm (see deskpro.apparmor)
+    --with-fpm-apparmor \
     && make -j"$(nproc)" \
     && install -m 0755 sapi/fpm/php-fpm /usr/sbin/php-fpm8.3 \
     && cd / && rm -rf /usr/src/php-cli /usr/src/php-fpm; \

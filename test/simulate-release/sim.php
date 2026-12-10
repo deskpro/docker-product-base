@@ -34,6 +34,14 @@ class DeskproSimulateRelease
 
     public function web(): void
     {
+        // answered on any path prefix, so tests can reach every FPM pool
+        // (e.g. /sys/services/apparmor-probe is served by dp_internal)
+        if (str_ends_with(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/', '/apparmor-probe')) {
+            $write = array_values(array_filter((array)($_GET['write'] ?? []), 'is_string'));
+            $this->sendJson(json_encode(static::apparmorProbe($write), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            return;
+        }
+
         match ($_SERVER['REQUEST_URI'] ?? '/') {
             '/' => printf("Simulating source files\n"),
             '/phpinfo' => phpinfo(INFO_GENERAL | INFO_CONFIGURATION | INFO_MODULES | INFO_ENVIRONMENT | INFO_VARIABLES),
@@ -102,6 +110,113 @@ class DeskproSimulateRelease
             "linked": {}
         }
 EOT);
+    }
+
+    ###################################################################
+    # APPARMOR PROBE
+    ###################################################################
+
+    /**
+     * Reports what the current PHP process is allowed to do, for the
+     * AppArmor specs. Each check is true (allowed), false (blocked) or
+     * null (not tried, because the PHP function itself is disabled).
+     *
+     * `write_denied_dir` is created world-writable by the spec, so only
+     * AppArmor (not file permissions) can stop the write.
+     *
+     * `exec` tries each program in a fixed table. `write` tries to open each
+     * of $writePaths for writing (without changing an existing file, and
+     * removing it again if the probe created it).
+     *
+     * Functions that some pools disable are looked up and called by name
+     * at runtime. OPcache shares compiled scripts between pools: a direct
+     * call compiled in a pool where the function exists crashes the worker
+     * (SIGSEGV) in a pool that disabled it, and the optimizer folds
+     * function_exists() into a compile-time constant.
+     */
+    public static function apparmorProbe(array $writePaths = []): array
+    {
+        $label = '';
+        foreach (['/proc/self/attr/apparmor/current', '/proc/self/attr/current'] as $f) {
+            $label = trim((string)@file_get_contents($f), "\0\n ");
+            if ($label !== '') {
+                break;
+            }
+        }
+
+        $defined = array_flip(get_defined_functions()['internal']);
+
+        $run = static function (array $argv) use ($defined): ?bool {
+            $procOpen = 'proc_open';
+            $procClose = 'proc_close';
+            if (!isset($defined[$procOpen], $defined[$procClose])) {
+                return null;
+            }
+            $p = @$procOpen($argv, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            if (!is_resource($p)) {
+                return false;
+            }
+            fclose($pipes[0]);
+            stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            return $procClose($p) === 0;
+        };
+
+        $shell = null;
+        $exec = 'exec';
+        if (isset($defined[$exec])) {
+            $out = [];
+            $rc = 1;
+            @$exec('echo probe', $out, $rc);
+            $shell = $rc === 0 && $out === ['probe'];
+        }
+
+        $write = static function (string $path): bool {
+            $ok = @file_put_contents($path, 'probe') !== false;
+            if ($ok) {
+                @unlink($path);
+            }
+            return $ok;
+        };
+
+        $canOpenForWrite = static function (string $path): bool {
+            $existed = file_exists($path);
+            $fh = @fopen($path, 'c');
+            if ($fh === false) {
+                return false;
+            }
+            fclose($fh);
+            if (!$existed) {
+                @unlink($path);
+            }
+            return true;
+        };
+
+        $programs = [
+            'pdftotext' => ['/usr/bin/pdftotext', '-v'],
+            'php' => ['/usr/bin/php', '-v'],
+            'sh' => ['/bin/sh', '-c', 'exit 0'],
+            'env' => ['/usr/bin/env'],
+            'mariadb' => ['/usr/bin/mariadb', '--version'],
+            'gzip' => ['/bin/gzip', '--version'],
+            'bash' => ['/bin/bash', '-c', 'exit 0'],
+            'id' => ['/usr/bin/id'],
+        ];
+
+        return [
+            'sapi' => PHP_SAPI,
+            'pool' => getenv('DP_FPM_POOL') ?: null,
+            'label' => $label,
+            'exec_shell' => $shell,
+            'exec_pdftotext' => $run(['/usr/bin/pdftotext', '-v']),
+            'exec_not_allowlisted' => $run(['/usr/bin/id']),
+            'write_tmp' => $write('/tmp/apparmor-probe-' . getmypid()),
+            'write_denied_dir' => $write('/srv/deskpro/apparmor-probe/probe-' . getmypid()),
+            'exec' => array_map($run, $programs),
+            'write' => array_combine($writePaths, array_map($canOpenForWrite, $writePaths)) ?: [],
+        ];
     }
 
     ###################################################################

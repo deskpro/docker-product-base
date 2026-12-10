@@ -1,0 +1,356 @@
+# AppArmor policy for the Deskpro container.
+#
+# AppArmor profiles live in the HOST kernel, so this file has to be loaded on
+# every host (or Kubernetes node) that runs the container; the container can't
+# load it itself. `apparmor_parser -r` replaces any loaded profile of the same
+# name, so check the file only defines the five deskpro-* profiles before
+# loading it, and take it from an image pinned by digest:
+#
+#   docker run --rm --entrypoint cat deskpro/docker-product-base@sha256:<digest> \
+#     /usr/local/share/deskpro/deskpro.apparmor > deskpro.apparmor
+#   apparmor_parser --names deskpro.apparmor | sort
+#   #   deskpro-container
+#   #   deskpro-php-cli
+#   #   deskpro-php-fpm
+#   #   deskpro-php-fpm//app_pool
+#   #   deskpro-php-fpm//locked_pool
+#   sudo apparmor_parser -r -W deskpro.apparmor
+#
+# (add -C to load every profile in complain mode: nothing is blocked and
+# would-be denials are logged as ALLOWED in the host's audit log / dmesg)
+#
+# then start the container under the top-level profile:
+#
+#   docker run --security-opt apparmor=deskpro-container ...
+#   # Kubernetes: securityContext.appArmorProfile:
+#   #   { type: Localhost, localhostProfile: deskpro-container }
+#
+# Profiles:
+#   deskpro-container           everything in the container that isn't PHP.
+#                               Based on Docker's docker-default profile.
+#   deskpro-php-fpm             the php-fpm master, plus any pool that has no
+#                               apparmor_hat (e.g. operator-added pools).
+#   deskpro-php-fpm//app_pool   workers of pools with apparmor_hat = app_pool
+#   deskpro-php-fpm//locked_pool workers of pools with apparmor_hat = locked_pool
+#                               (the pools that disable exec() & co); these
+#                               may not execute anything at all.
+#                               Which pool gets which is set in
+#                               /etc/php/8.3/fpm/pool.d/01-deskpro.conf.tmpl.
+#   deskpro-php-cli             every `php` command: cron, email workers,
+#                               installer/migrations, boot helpers and php
+#                               run from a shell an operator opens with
+#                               exec/bash. Not a php that `docker exec` /
+#                               `kubectl exec` starts directly (see
+#                               docs/explanation/apparmor.md).
+#
+# The rules for PHP are:
+#   * PHP may READ anything except a few kernel interfaces.
+#   * PHP may only CHANGE or CREATE files under @{dp_php_writable}.
+#   * PHP may never change @{dp_php_never_write}, even if a later edit
+#     to the allowlist would otherwise permit it (deny always wins).
+#   * PHP may only EXECUTE the programs in its exec allowlist. Programs it
+#     starts stay in the same profile, so a shell PHP starts is bound by the
+#     same allowlist.
+#   * Nothing PHP can write may be executed or mapped as code.
+#   * The deny rules are `audit deny`, so every refused access is logged on
+#     the host, in complain mode too.
+#
+# Keep this file in sync with docs/explanation/apparmor.md.
+
+abi <abi/3.0>,
+
+include <tunables/global>
+
+#############################################################################
+# Allowlists - edit these, not the profiles below.
+#############################################################################
+
+# The PHP binaries. Update these when the PHP minor version changes.
+@{dp_php_fpm_bin} = /usr/sbin/php-fpm8.3
+@{dp_php_cli_bin} = /usr/bin/php8.3
+
+# Where attachments live when DESKPRO_STORAGE_TYPE=fs. If DESKPRO_BLOBS_PATH
+# is changed, change this too.
+@{dp_blobs} = /srv/deskpro/INSTANCE_DATA/attachments
+
+# Paths PHP may create, change or delete (any user, web or CLI).
+@{dp_php_writable} = /tmp/{,**}
+@{dp_php_writable} += /var/lib/php/sessions/{,**}
+@{dp_php_writable} += /var/log/deskpro/{,**}
+@{dp_php_writable} += /var/log/php/{,**}
+# Runtime caches, logs and tmp files (dpv5 and the Laravel services)
+@{dp_php_writable} += /srv/deskpro/INSTANCE_DATA/var/{,**}
+@{dp_php_writable} += @{dp_blobs}/{,**}
+# Caches the app compiles to PHP and later includes (Symfony container,
+# Doctrine proxies, Twig, Laravel bootstrap). Needed at runtime today.
+@{dp_php_writable} += /srv/deskpro/dpv5/var/{,**}
+@{dp_php_writable} += /srv/deskpro/{agent,admin}/api/bootstrap/cache/{,**}
+@{dp_php_writable} += /srv/deskpro/services/*/bootstrap/cache/{,**}
+
+# Compiled caches only php CLI writes. php-fpm workers may not, because the
+# CLI would later include whatever a worker wrote there and run it with the
+# CLI's wider exec allowlist. services/email-processing also matches the
+# services/* line above; the audit deny in the php-fpm profiles wins over it.
+@{dp_cli_writable} = /srv/deskpro/tools/*/bootstrap/cache/{,**}
+@{dp_cli_writable} += /srv/deskpro/services/email-processing/bootstrap/cache/{,**}
+
+# Paths PHP must never change, whatever the allowlist above says.
+@{dp_php_never_write} = /srv/deskpro/INSTANCE_DATA/config.php
+@{dp_php_never_write} += /srv/deskpro/INSTANCE_DATA/deskpro-config.d/{,**}
+@{dp_php_never_write} += /srv/deskpro/INSTANCE_DATA/mysql-client.{crt,key}
+@{dp_php_never_write} += /srv/deskpro/serve/{,**}
+@{dp_php_never_write} += /srv/deskpro/bin/{,**}
+@{dp_php_never_write} += /srv/deskpro/**/vendor/{,**}
+@{dp_php_never_write} += /deskpro/{,**}
+@{dp_php_never_write} += /run/container-config/{,**}
+@{dp_php_never_write} += /etc/{,**}
+@{dp_php_never_write} += /usr/{,**}
+@{dp_php_never_write} += /root/{,**}
+
+# Programs php-fpm workers may execute. Only pdftotext (AI datasource PDF
+# extraction, started without a shell). No shell, so mail() and
+# shell_exec() etc. cannot work in a web request.
+@{dp_fpm_exec} = /usr/bin/pdftotext
+
+# Programs php CLI processes may execute.
+#   php       - the app re-runs itself (queue workers, scheduler, console)
+#   sh/dash   - the Laravel scheduler and dpv5 string commands use /bin/sh -c
+#               (bash is deliberately not allowed)
+#   env       - #!/usr/bin/env php scripts
+#   stty/tput - Symfony Console's terminal size detection
+#   pdftotext - PDF text extraction
+#   mariadb/mysql, gzip/gunzip/zcat - installer custom SQL seeds
+@{dp_cli_exec} = @{dp_php_cli_bin}
+@{dp_cli_exec} += /{usr/,}bin/{,da}sh
+@{dp_cli_exec} += /usr/bin/env
+@{dp_cli_exec} += /usr/bin/{stty,tput}
+@{dp_cli_exec} += /usr/bin/pdftotext
+@{dp_cli_exec} += /usr/bin/{mariadb,mysql}
+@{dp_cli_exec} += /{usr/,}bin/{gzip,gunzip,zcat}
+
+#############################################################################
+# deskpro-container: everything that isn't PHP. Mirrors docker-default
+# (github.com/moby/profiles apparmor/template.go) and hands PHP off to the
+# stricter profiles below.
+#############################################################################
+profile deskpro-container flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+
+  network,
+  capability,
+  file,
+  umount,
+
+  # the runtime (docker stop/kill, kubelet) signals container processes
+  signal (receive) peer={unconfined,runc,crun,dockerd,containerd},
+  signal (send,receive) peer=deskpro-{container,php-cli,php-fpm,php-fpm//*},
+
+  deny @{PROC}/* w,
+  deny @{PROC}/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9/]*}/** w,
+  deny @{PROC}/sys/[^k]** w,
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+
+  deny mount,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+
+  ptrace (trace,read,tracedby,readby) peer=deskpro-container,
+  # ps / pgrep / healthchecks inspecting PHP processes
+  ptrace (read) peer=deskpro-{php-cli,php-fpm,php-fpm//*},
+
+  # PHP always runs under its own profile. Px fails closed: if the PHP
+  # profiles are not loaded, PHP refuses to start rather than run unconfined.
+  @{dp_php_fpm_bin} Px -> deskpro-php-fpm,
+  @{dp_php_cli_bin} Px -> deskpro-php-cli,
+}
+
+#############################################################################
+# deskpro-php-fpm: the php-fpm master. Pools with an apparmor_hat switch
+# their workers into one of the child profiles below as soon as they fork.
+#############################################################################
+profile deskpro-php-fpm flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+
+  # --- shared PHP rules (keep in sync across every PHP profile) ---
+  /** r,
+  deny @{PROC}/{kcore,sysrq-trigger} rwklx,
+  deny /sys/{firmware,kernel/security}/** rwklx,
+  @{dp_php_writable} rwk,
+  audit deny @{dp_php_writable} mx,
+  audit deny @{dp_php_never_write} wl,
+  /usr/lib/php/*/*.so mr,
+  # anonymous shared memory (OPcache, the FPM scoreboard) is backed by an
+  # unnamed file that attach_disconnected reports as "/"
+  / rw,
+  network inet,
+  network inet6,
+  network unix,
+  unix,
+  signal (receive) peer={unconfined,runc,crun,dockerd,containerd,deskpro-container},
+  ptrace (readby) peer=deskpro-container,
+  # --- end shared PHP rules ---
+
+  @{dp_php_fpm_bin} mr,
+  # never let a web worker write a cache that php CLI later runs
+  audit deny @{dp_cli_writable} wl,
+
+  # the master starts as root: drops to the pool users, owns its sockets
+  capability chown,
+  capability dac_override,
+  capability dac_read_search,
+  capability fowner,
+  capability kill,
+  capability setgid,
+  capability setuid,
+  # slowlog reads a stuck worker's stack via ptrace
+  capability sys_ptrace,
+
+  /run/php-fpm.pid rw,
+  /run/php_fpm_*.sock rw,
+  # stdout/stderr inherited from supervisord
+  /var/log/supervisor/php_fpm.log w,
+
+  # apparmor_hat: read our label, then move a worker into deskpro-php-fpm//<hat>
+  @{PROC}/@{pid}/attr/{,apparmor/}current rw,
+  @{PROC}/@{pid}/task/@{pid}/attr/{,apparmor/}current rw,
+  change_profile -> deskpro-php-fpm//*,
+
+  signal (send,receive) peer=deskpro-php-fpm,
+  signal (send) peer=deskpro-php-fpm//*,
+  ptrace (read,trace) peer=deskpro-php-fpm//*,
+
+  # workers of pools without an apparmor_hat stay in this profile
+  @{dp_fpm_exec} ix,
+
+  # pools that may run pdftotext (apparmor_hat = app_pool)
+  profile app_pool flags=(attach_disconnected,mediate_deleted) {
+    include <abstractions/base>
+    include <abstractions/nameservice>
+
+    # --- shared PHP rules (keep in sync across every PHP profile) ---
+    /** r,
+    deny @{PROC}/{kcore,sysrq-trigger} rwklx,
+    deny /sys/{firmware,kernel/security}/** rwklx,
+    @{dp_php_writable} rwk,
+    audit deny @{dp_php_writable} mx,
+    audit deny @{dp_php_never_write} wl,
+    /usr/lib/php/*/*.so mr,
+    # anonymous shared memory (OPcache, the FPM scoreboard) is backed by an
+    # unnamed file that attach_disconnected reports as "/"
+    / rw,
+    network inet,
+    network inet6,
+    network unix,
+    unix,
+    signal (receive) peer={unconfined,runc,crun,dockerd,containerd,deskpro-container},
+    ptrace (readby) peer=deskpro-container,
+    # --- end shared PHP rules ---
+
+    @{dp_php_fpm_bin} mr,
+    audit deny @{dp_cli_writable} wl,
+    # requests arrive on, and responses go back over, connections accepted
+    # on the pool socket, which AppArmor mediates by the socket's path
+    /run/php_fpm_*.sock rw,
+    signal (receive) peer=deskpro-php-fpm,
+    signal (send,receive) peer=deskpro-php-fpm//app_pool,
+    ptrace (readby,tracedby) peer=deskpro-php-fpm,
+
+    @{dp_fpm_exec} ix,
+  }
+
+  # pools that disable exec() & co (apparmor_hat = locked_pool): no exec at all
+  profile locked_pool flags=(attach_disconnected,mediate_deleted) {
+    include <abstractions/base>
+    include <abstractions/nameservice>
+
+    # --- shared PHP rules (keep in sync across every PHP profile) ---
+    /** r,
+    deny @{PROC}/{kcore,sysrq-trigger} rwklx,
+    deny /sys/{firmware,kernel/security}/** rwklx,
+    @{dp_php_writable} rwk,
+    audit deny @{dp_php_writable} mx,
+    audit deny @{dp_php_never_write} wl,
+    /usr/lib/php/*/*.so mr,
+    # anonymous shared memory (OPcache, the FPM scoreboard) is backed by an
+    # unnamed file that attach_disconnected reports as "/"
+    / rw,
+    network inet,
+    network inet6,
+    network unix,
+    unix,
+    signal (receive) peer={unconfined,runc,crun,dockerd,containerd,deskpro-container},
+    ptrace (readby) peer=deskpro-container,
+    # --- end shared PHP rules ---
+
+    @{dp_php_fpm_bin} mr,
+    audit deny @{dp_cli_writable} wl,
+    # requests arrive on, and responses go back over, connections accepted
+    # on the pool socket, which AppArmor mediates by the socket's path
+    /run/php_fpm_*.sock rw,
+    signal (receive) peer=deskpro-php-fpm,
+    signal (send,receive) peer=deskpro-php-fpm//locked_pool,
+    ptrace (readby,tracedby) peer=deskpro-php-fpm,
+  }
+}
+
+#############################################################################
+# deskpro-php-cli: every php CLI process.
+#############################################################################
+profile deskpro-php-cli flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+
+  # --- shared PHP rules (keep in sync across every PHP profile) ---
+  /** r,
+  deny @{PROC}/{kcore,sysrq-trigger} rwklx,
+  deny /sys/{firmware,kernel/security}/** rwklx,
+  @{dp_php_writable} rwk,
+  audit deny @{dp_php_writable} mx,
+  audit deny @{dp_php_never_write} wl,
+  /usr/lib/php/*/*.so mr,
+  # anonymous shared memory (OPcache, the FPM scoreboard) is backed by an
+  # unnamed file that attach_disconnected reports as "/"
+  / rw,
+  network inet,
+  network inet6,
+  network unix,
+  unix,
+  signal (receive) peer={unconfined,runc,crun,dockerd,containerd,deskpro-container},
+  ptrace (readby) peer=deskpro-container,
+  # --- end shared PHP rules ---
+
+  @{dp_php_cli_bin} mr,
+  @{dp_cli_writable} rwk,
+  audit deny @{dp_cli_writable} mx,
+
+  # Only take effect when root runs PHP (boot helpers such as dump-cfg,
+  # operator `exec`); the app's own users never hold capabilities. Writes
+  # are still limited to the allowlist.
+  capability chown,
+  capability dac_override,
+  capability dac_read_search,
+  capability fowner,
+  capability fsetid,
+
+  # FFI libraries shipped in composer packages (ai-tools tokenizer)
+  /srv/deskpro/**/vendor/**.so* mr,
+
+  # stdout/stderr inherited from supervisord, and terminals for exec/bash
+  /var/log/supervisor/*.log w,
+  /dev/tty rw,
+  /dev/pts/[0-9]* rw,
+
+  signal (send,receive) peer=deskpro-php-cli,
+
+  @{dp_cli_exec} ix,
+}
