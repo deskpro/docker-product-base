@@ -19,9 +19,10 @@ describe "AppArmor confinement of PHP" do
   end
 
   def web_probe(path)
-    out = `curl -sf --max-time 10 http://127.0.0.1#{path}`
-    raise "probe #{path} failed" unless $?.success?
-    JSON.parse(out)
+    out = `curl -s --max-time 10 -w '\n%{http_code}' http://127.0.0.1#{path}`
+    body, _, code = out.rpartition("\n")
+    raise "probe #{path} failed: curl exit #{$?.exitstatus}, HTTP #{code}, body: #{body[0, 500]}" unless code == '200'
+    JSON.parse(body)
   end
 
   def cli_probe

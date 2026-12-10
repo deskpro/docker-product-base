@@ -69,3 +69,5 @@ jobs:
         run: |
           sudo dmesg | grep -i 'apparmor=' || echo "no AppArmor messages"
           docker logs test || true
+          # vector ships logs with a delay, so also read the newest lines in place
+          docker exec test sh -c 'for f in /var/log/nginx/*.log /var/log/php/*.log /var/log/supervisor/php_fpm.log; do echo "== $f"; tail -n 40 "$f"; done' || true
