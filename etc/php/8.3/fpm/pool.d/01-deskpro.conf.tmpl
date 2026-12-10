@@ -26,6 +26,12 @@ env[DP_FPM_POOL] = {{.}}
 php_admin_value[max_execution_time] = 60
 php_admin_value[display_errors] = Off
 php_admin_value[display_startup_errors] = Off
+{{- if conv.ToBool (getenv "PHP_FPM_APPARMOR_HATS" "false") }}
+; move this pool's workers into an AppArmor child profile of deskpro-php-fpm
+; (see /usr/local/share/deskpro/deskpro.apparmor and 16-apparmor.sh). The pools
+; that already disable exec() & co get the profile that can't execute anything.
+apparmor_hat = {{ if or (eq . "dp_gql") (eq . "dp_assets") (eq . "dp_broadcaster") }}locked_pool{{ else }}app_pool{{ end }}
+{{- end }}
 {{- end -}}
 
 

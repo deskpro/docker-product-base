@@ -28,3 +28,37 @@ jobs:
         run: |
           earthly config global.buildkit_max_parallelism 1
           earthly -P ./test+test
+
+  # Earthly's Docker-in-Docker can't load AppArmor profiles, so enforcement is
+  # tested here, on the runner's own kernel and Docker daemon.
+  apparmor_enforcement:
+    name: AppArmor enforcement
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Earthly
+        uses: earthly/actions-setup@v1
+        with:
+          version: 0.8.14
+
+      - name: Build test image
+        run: earthly -P ./test+save-base-image
+
+      - name: Load AppArmor profiles (enforce mode)
+        run: |
+          [ "$(cat /sys/module/apparmor/parameters/enabled)" = "Y" ]
+          sudo apparmor_parser -r -W usr/local/share/deskpro/deskpro.apparmor
+
+      - name: Run specs under deskpro-container
+        run: |
+          docker run -d --name test --security-opt apparmor=deskpro-container deskpro/docker-product-base:test web
+          # default_apparmor_spec asserts the unconfined defaults, so it is the one spec skipped here
+          docker exec test /bin/sh -c 'cd /test/serverspec && rspec spec/always spec/default_web spec/scenarios/apparmor --exclude-pattern "**/default_apparmor_spec.rb"'
+
+      - name: Show AppArmor denials and container logs
+        if: always()
+        run: |
+          sudo dmesg | grep -i 'apparmor=' || echo "no AppArmor messages"
+          docker logs test || true

@@ -34,6 +34,13 @@ class DeskproSimulateRelease
 
     public function web(): void
     {
+        // answered on any path prefix, so tests can reach every FPM pool
+        // (e.g. /sys/services/apparmor-probe is served by dp_internal)
+        if (str_ends_with(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/', '/apparmor-probe')) {
+            $this->sendJson(json_encode(static::apparmorProbe(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            return;
+        }
+
         match ($_SERVER['REQUEST_URI'] ?? '/') {
             '/' => printf("Simulating source files\n"),
             '/phpinfo' => phpinfo(INFO_GENERAL | INFO_CONFIGURATION | INFO_MODULES | INFO_ENVIRONMENT | INFO_VARIABLES),
@@ -102,6 +109,72 @@ class DeskproSimulateRelease
             "linked": {}
         }
 EOT);
+    }
+
+    ###################################################################
+    # APPARMOR PROBE
+    ###################################################################
+
+    /**
+     * Reports what the current PHP process is allowed to do, for the
+     * AppArmor specs. Each check is true (allowed), false (blocked) or
+     * null (not tried, because the PHP function itself is disabled).
+     *
+     * `write_denied_dir` is created world-writable by the spec, so only
+     * AppArmor (not file permissions) can stop the write.
+     */
+    public static function apparmorProbe(): array
+    {
+        $label = '';
+        foreach (['/proc/self/attr/apparmor/current', '/proc/self/attr/current'] as $f) {
+            $label = trim((string)@file_get_contents($f), "\0\n ");
+            if ($label !== '') {
+                break;
+            }
+        }
+
+        $run = static function (array $argv): ?bool {
+            if (!function_exists('proc_open')) {
+                return null;
+            }
+            $p = @proc_open($argv, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            if (!is_resource($p)) {
+                return false;
+            }
+            fclose($pipes[0]);
+            stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            return proc_close($p) === 0;
+        };
+
+        $shell = null;
+        if (function_exists('exec')) {
+            $out = [];
+            $rc = 1;
+            @exec('echo probe', $out, $rc);
+            $shell = $rc === 0 && $out === ['probe'];
+        }
+
+        $write = static function (string $path): bool {
+            $ok = @file_put_contents($path, 'probe') !== false;
+            if ($ok) {
+                @unlink($path);
+            }
+            return $ok;
+        };
+
+        return [
+            'sapi' => PHP_SAPI,
+            'pool' => getenv('DP_FPM_POOL') ?: null,
+            'label' => $label,
+            'exec_shell' => $shell,
+            'exec_pdftotext' => $run(['/usr/bin/pdftotext', '-v']),
+            'exec_not_allowlisted' => $run(['/usr/bin/id']),
+            'write_tmp' => $write('/tmp/apparmor-probe-' . getmypid()),
+            'write_denied_dir' => $write('/srv/deskpro/apparmor-probe/probe-' . getmypid()),
+        ];
     }
 
     ###################################################################
