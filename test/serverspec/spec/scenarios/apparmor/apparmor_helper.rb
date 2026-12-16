@@ -123,4 +123,20 @@ module ApparmorProbe
   def boot_log
     File.read('/var/log/docker-boot.log')
   end
+
+  # pool name => everything rendered under that pool's [section]s
+  def pool_config
+    sections = File.read('/etc/php/8.3/fpm/pool.d/01-deskpro.conf').split(/^\[([^\]]+)\]$/)[1..]
+    sections.each_slice(2).each_with_object(Hash.new('')) do |(name, body), h|
+      h[name] += body
+    end
+  end
+
+  def disabled_functions(pool)
+    pool_config[pool].scan(/^php_admin_value\[disable_functions\] = (.*)$/).flatten.join(',').split(/\s*,\s*/)
+  end
+
+  def locked_pools
+    POOL_HATS.select { |_, hat| hat == 'locked_pool' }.keys
+  end
 end

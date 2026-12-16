@@ -80,27 +80,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: docker exec test-hat-override /bin/sh -c 'cd /test/serverspec && rspec spec/scenarios/apparmor_hat_override'
 
-      # TEMPORARY: evidence for whether the profile transitions work under
-      # no-new-privileges. Reports only; never fails the job.
-      - name: Try no-new-privileges (report only)
-        if: always()
-        continue-on-error: true
-        run: |
-          img=deskpro/docker-product-base:test
-          for hats in auto false; do
-            name=test-nnp-$hats
-            docker run -d --name $name --security-opt apparmor=deskpro-container --security-opt no-new-privileges \
-              -e PHP_FPM_APPARMOR_HATS=$hats $img web
-            sleep 30
-            echo "===== no-new-privileges, PHP_FPM_APPARMOR_HATS=$hats"
-            docker ps -a --filter name=$name --format '{{.Status}}'
-            docker exec $name sh -c 'cat /proc/1/attr/current; echo; for p in $(pgrep -f php-fpm); do echo "$p $(tr -d "\0" < /proc/$p/attr/current) $(tr -d "\0" < /proc/$p/cmdline)"; done' || true
-            docker exec $name sh -c 'curl -s -o /dev/null -w "dp_default HTTP %{http_code}\n" http://127.0.0.1/apparmor-probe; php -v >/dev/null && echo "php CLI ok" || echo "php CLI failed: $?"' || true
-            docker exec $name sh -c 'tail -n 20 /var/log/supervisor/php_fpm.log /var/log/php/fpm_error.log' || true
-            docker logs $name 2>&1 | tail -n 15
-          done
-          sudo dmesg | grep -iE 'apparmor=.*(no new privs|nnp)|no_new_privs' || echo "no nnp-related AppArmor messages"
-
       - name: Show AppArmor denials and container logs
         if: always()
         run: |

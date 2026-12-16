@@ -121,9 +121,6 @@ EOT);
      * AppArmor specs. Each check is true (allowed), false (blocked) or
      * null (not tried, because the PHP function itself is disabled).
      *
-     * `write_denied_dir` is created world-writable by the spec, so only
-     * AppArmor (not file permissions) can stop the write.
-     *
      * `exec` tries each program in a fixed table. `write` tries to open each
      * of $writePaths for writing (without changing an existing file, and
      * removing it again if the probe created it).
@@ -164,23 +161,6 @@ EOT);
             return $procClose($p) === 0;
         };
 
-        $shell = null;
-        $exec = 'exec';
-        if (isset($defined[$exec])) {
-            $out = [];
-            $rc = 1;
-            @$exec('echo probe', $out, $rc);
-            $shell = $rc === 0 && $out === ['probe'];
-        }
-
-        $write = static function (string $path): bool {
-            $ok = @file_put_contents($path, 'probe') !== false;
-            if ($ok) {
-                @unlink($path);
-            }
-            return $ok;
-        };
-
         $canOpenForWrite = static function (string $path): bool {
             $existed = file_exists($path);
             $fh = @fopen($path, 'c');
@@ -209,11 +189,6 @@ EOT);
             'sapi' => PHP_SAPI,
             'pool' => getenv('DP_FPM_POOL') ?: null,
             'label' => $label,
-            'exec_shell' => $shell,
-            'exec_pdftotext' => $run(['/usr/bin/pdftotext', '-v']),
-            'exec_not_allowlisted' => $run(['/usr/bin/id']),
-            'write_tmp' => $write('/tmp/apparmor-probe-' . getmypid()),
-            'write_denied_dir' => $write('/srv/deskpro/apparmor-probe/probe-' . getmypid()),
             'exec' => array_map($run, $programs),
             'write' => array_combine($writePaths, array_map($canOpenForWrite, $writePaths)) ?: [],
         ];

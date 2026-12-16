@@ -17,12 +17,11 @@ describe "AppArmor confinement of PHP" do
 
   before(:all) do
     system('/usr/local/bin/is-ready --check-tasks --wait --timeout 60 -v') or raise "is-ready failed"
-    system('mkdir -p /srv/deskpro/apparmor-probe && chmod 1777 /srv/deskpro/apparmor-probe') or raise "mkdir failed"
     @created = ApparmorProbe.make_probe_dirs(web_dirs)
   end
 
   after(:all) do
-    system('rm -rf /srv/deskpro/apparmor-probe /etc/apparmor-probe-shell')
+    system('rm -f /etc/apparmor-probe-shell')
     ApparmorProbe.remove_probe_dirs(@created)
   end
 
@@ -33,19 +32,17 @@ describe "AppArmor confinement of PHP" do
   describe "the boot log" do
     it { expect(ApparmorProbe.boot_log).to include '[apparmor] Confined by deskpro-container' }
     it { expect(ApparmorProbe.boot_log).to include '[apparmor] PHP-FPM pools will switch into their per-pool profiles (PHP_FPM_APPARMOR_HATS=auto)' }
+    it('does not warn about the default attachments path') { expect(ApparmorProbe.boot_log).not_to include 'is not under /srv/deskpro/INSTANCE_DATA/attachments' }
   end
 
   describe "rendered pool config" do
-    # pool name => the apparmor_hat lines inside that pool's [section]
-    let(:hats) do
-      sections = File.read('/etc/php/8.3/fpm/pool.d/01-deskpro.conf').split(/^\[([^\]]+)\]$/)[1..]
-      sections.each_slice(2).each_with_object(Hash.new { |h, k| h[k] = [] }) do |(name, body), h|
-        h[name] += body.scan(/^apparmor_hat = (\S+)$/).flatten
+    ApparmorProbe::POOL_HATS.each do |pool, hat|
+      it("puts #{pool} in #{hat}") do
+        expect(ApparmorProbe.pool_config[pool].scan(/^apparmor_hat = (\S+)$/).flatten).to eq [hat]
       end
     end
-
-    ApparmorProbe::POOL_HATS.each do |pool, hat|
-      it("puts #{pool} in #{hat}") { expect(hats[pool]).to eq [hat] }
+    ApparmorProbe.locked_pools.each do |pool|
+      it("disables exec in #{pool}") { expect(ApparmorProbe.disabled_functions(pool)).to include('exec', 'proc_open') }
     end
   end
 

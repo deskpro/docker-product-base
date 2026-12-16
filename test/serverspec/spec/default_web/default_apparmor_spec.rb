@@ -25,6 +25,10 @@ describe "AppArmor defaults when the container is not confined by deskpro-contai
     its(:content) { should_not include 'apparmor_hat' }
   end
 
+  ApparmorProbe.locked_pools.each do |pool|
+    it("disables exec in #{pool}") { expect(ApparmorProbe.disabled_functions(pool)).to include('exec', 'proc_open') }
+  end
+
   # 16-apparmor.sh resolves PHP_FPM_APPARMOR_HATS. Unconfined, "auto" and
   # anything unknown resolve to false.
   {
@@ -42,13 +46,39 @@ describe "AppArmor defaults when the container is not confined by deskpro-contai
     end
   end
 
+  # Only checked while confined by deskpro-container, so unconfined a custom
+  # path is not warned about
+  describe command(%q{bash -c 'boot_log_message() { echo "$1 $2"; }; export DESKPRO_BLOBS_PATH=/srv/deskpro/custom-attachments; . /usr/local/sbin/entrypoint.d/16-apparmor.sh'}) do
+    its(:stdout) { should_not include 'DESKPRO_BLOBS_PATH' }
+  end
+
+  # The attachments path check itself, lifted out of 16-apparmor.sh
+  {
+    nil => false,
+    '/srv/deskpro/INSTANCE_DATA/attachments' => false,
+    '/srv/deskpro/INSTANCE_DATA/attachments/' => false,
+    '/srv/deskpro/INSTANCE_DATA/attachments/blobs' => false,
+    '/srv/deskpro/INSTANCE_DATA/attachments-old' => true,
+    '/srv/deskpro/INSTANCE_DATA' => true,
+    '/srv/deskpro/custom-attachments' => true,
+  }.each do |path, warns|
+    env = path ? "export DESKPRO_BLOBS_PATH=#{path}" : 'unset DESKPRO_BLOBS_PATH'
+    describe command(%Q|bash -c 'boot_log_message() { echo "$1 $2"; }; #{env}; . <(sed -n "/^apparmor_check_blobs_path()/,/^}/p" /usr/local/sbin/entrypoint.d/16-apparmor.sh); apparmor_check_blobs_path'|) do
+      its(:exit_status) { should eq 0 }
+      if warns
+        its(:stdout) { should include "WARNING [apparmor] DESKPRO_BLOBS_PATH=#{path.chomp('/')} is not under /srv/deskpro/INSTANCE_DATA/attachments" }
+      else
+        its(:stdout) { should_not include 'WARNING' }
+      end
+    end
+  end
+
   # Sanity check of the probe and its fixtures. Unconfined, every program
   # exists and runs, and every probe directory is writable by the dp_app
   # workers (and by root's CLI). So under AppArmor a false can only mean
   # AppArmor refused it.
   describe "the probes, unconfined" do
     before(:all) do
-      system('mkdir -p /srv/deskpro/apparmor-probe && chmod 1777 /srv/deskpro/apparmor-probe') or raise "mkdir failed"
       @created = ApparmorProbe.make_probe_dirs(web_dirs + ApparmorProbe::NEVER_WRITE_ROOT_ONLY)
       @web = ApparmorProbe.web('dp_default', write: web_dirs.map { |d| ApparmorProbe.probe_file(d) })
       cli_paths = (web_dirs + ApparmorProbe::NEVER_WRITE_ROOT_ONLY).map { |d| ApparmorProbe.probe_file(d) }
@@ -56,13 +86,11 @@ describe "AppArmor defaults when the container is not confined by deskpro-contai
     end
 
     after(:all) do
-      system('rm -rf /srv/deskpro/apparmor-probe')
       ApparmorProbe.remove_probe_dirs(@created)
     end
 
     it { expect(@web['pool']).to eq 'dp_default' }
     it { expect(@web['label']).not_to start_with 'deskpro-' }
-    it { expect(@web['write_denied_dir']).to be true }
 
     programs.each do |prog|
       it("dp_default can run #{prog}") { expect(@web['exec'][prog]).to be true }
