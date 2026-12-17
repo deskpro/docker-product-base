@@ -509,7 +509,7 @@ RUN apt-get update \
 # libssl-dev, which requires a matching libssl3t64, so these float together to
 # the current trixie-security candidate.
 ARG LIBSSH2_VERSION="1.11.1-1+deb13u2"
-ARG LIBHEIF_VERSION="1.23.6-2~deb13u1"
+ARG LIBHEIF_VERSION="1.23.7-2~deb13u1"
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     openssl \
@@ -540,13 +540,13 @@ RUN apt-get update \
 #   sudo                  -- 1.9.16p2-3+deb13u5
 #   krb5 stack            -- 1.21.3-5+deb13u2 (libkrb5-dev/krb5-multidev need exact match)
 #   libzstd               -- 1.5.7+dfsg-1+deb13u1
-#   shadow (passwd, login.defs) -- 1:4.17.4-2+deb13u1
+#   shadow (passwd, login.defs) -- 1:4.17.5-0+deb13u1
 ARG MARIADB_VERSION="1:11.8.9+ds-0+deb13u1"
 ARG GPGME_VERSION="1.24.2-3+deb13u1"
 ARG SUDO_VERSION="1.9.16p2-3+deb13u5"
 ARG KRB5_VERSION="1.21.3-5+deb13u2"
 ARG ZSTD_VERSION="1.5.7+dfsg-1+deb13u1"
-ARG SHADOW_VERSION="1:4.17.4-2+deb13u1"
+ARG SHADOW_VERSION="1:4.17.5-0+deb13u1"
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     "mariadb-client=${MARIADB_VERSION}" \
