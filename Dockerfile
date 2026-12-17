@@ -1,8 +1,8 @@
 # Optional: build PHP from the php.net source tarball instead of installing it
 # from the SURY apt repo. This is a BUILD arg (not a runtime env var, so it is
 # intentionally not listed in container-var-reference.json).
-#   PHP_SOURCE_VERSION=""        (default) PHP 8.3.x comes from SURY apt, exactly as before.
-#   PHP_SOURCE_VERSION="8.3.37"  PHP is compiled from php-8.3.37.tar.gz (GPG-verified,
+#   PHP_SOURCE_VERSION=""        PHP 8.3.x comes from SURY apt, exactly as before.
+#   PHP_SOURCE_VERSION="8.3.38"  PHP is compiled from php-8.3.38.tar.gz (GPG-verified,
 #                                see builder-php-src) with the same SAPIs (cli, fpm)
 #                                and extension set; grpc/opentelemetry/protobuf/redis
 #                                are rebuilt against that PHP rather than reusing the
@@ -11,7 +11,9 @@
 #                                phpenmod/phpdismod) is reproduced so nothing downstream changes.
 # Only a PHP 8.3.x version may be given (the extension API 20230831 and the
 # /etc/php/8.3 paths used throughout this image are 8.3-specific).
-ARG PHP_SOURCE_VERSION=""
+# Currently set to 8.3.38 (security release) because SURY has not shipped it yet;
+# reset to "" once SURY carries 8.3.38 or later.
+ARG PHP_SOURCE_VERSION="8.3.38"
 
 # builder stage -- builds PHP packages
 # outputs: /usr/lib/php/20230831/protobuf.so
