@@ -34,6 +34,14 @@ class DeskproSimulateRelease
 
     public function web(): void
     {
+        // answered on any path prefix, so tests can reach every FPM pool
+        // (e.g. /sys/services/apparmor-probe is served by dp_internal)
+        if (str_ends_with(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/', '/apparmor-probe')) {
+            $write = array_values(array_filter((array)($_GET['write'] ?? []), 'is_string'));
+            $this->sendJson(json_encode(static::apparmorProbe($write), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            return;
+        }
+
         match ($_SERVER['REQUEST_URI'] ?? '/') {
             '/' => printf("Simulating source files\n"),
             '/phpinfo' => phpinfo(INFO_GENERAL | INFO_CONFIGURATION | INFO_MODULES | INFO_ENVIRONMENT | INFO_VARIABLES),
@@ -102,6 +110,88 @@ class DeskproSimulateRelease
             "linked": {}
         }
 EOT);
+    }
+
+    ###################################################################
+    # APPARMOR PROBE
+    ###################################################################
+
+    /**
+     * Reports what the current PHP process is allowed to do, for the
+     * AppArmor specs. Each check is true (allowed), false (blocked) or
+     * null (not tried, because the PHP function itself is disabled).
+     *
+     * `exec` tries each program in a fixed table. `write` tries to open each
+     * of $writePaths for writing (without changing an existing file, and
+     * removing it again if the probe created it).
+     *
+     * Functions that some pools disable are looked up and called by name
+     * at runtime. OPcache shares compiled scripts between pools: a direct
+     * call compiled in a pool where the function exists crashes the worker
+     * (SIGSEGV) in a pool that disabled it, and the optimizer folds
+     * function_exists() into a compile-time constant.
+     */
+    public static function apparmorProbe(array $writePaths = []): array
+    {
+        $label = '';
+        foreach (['/proc/self/attr/apparmor/current', '/proc/self/attr/current'] as $f) {
+            $label = trim((string)@file_get_contents($f), "\0\n ");
+            if ($label !== '') {
+                break;
+            }
+        }
+
+        $defined = array_flip(get_defined_functions()['internal']);
+
+        $run = static function (array $argv) use ($defined): ?bool {
+            $procOpen = 'proc_open';
+            $procClose = 'proc_close';
+            if (!isset($defined[$procOpen], $defined[$procClose])) {
+                return null;
+            }
+            $p = @$procOpen($argv, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            if (!is_resource($p)) {
+                return false;
+            }
+            fclose($pipes[0]);
+            stream_get_contents($pipes[1]);
+            stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            return $procClose($p) === 0;
+        };
+
+        $canOpenForWrite = static function (string $path): bool {
+            $existed = file_exists($path);
+            $fh = @fopen($path, 'c');
+            if ($fh === false) {
+                return false;
+            }
+            fclose($fh);
+            if (!$existed) {
+                @unlink($path);
+            }
+            return true;
+        };
+
+        $programs = [
+            'pdftotext' => ['/usr/bin/pdftotext', '-v'],
+            'php' => ['/usr/bin/php', '-v'],
+            'sh' => ['/bin/sh', '-c', 'exit 0'],
+            'env' => ['/usr/bin/env'],
+            'mariadb' => ['/usr/bin/mariadb', '--version'],
+            'gzip' => ['/bin/gzip', '--version'],
+            'bash' => ['/bin/bash', '-c', 'exit 0'],
+            'id' => ['/usr/bin/id'],
+        ];
+
+        return [
+            'sapi' => PHP_SAPI,
+            'pool' => getenv('DP_FPM_POOL') ?: null,
+            'label' => $label,
+            'exec' => array_map($run, $programs),
+            'write' => array_combine($writePaths, array_map($canOpenForWrite, $writePaths)) ?: [],
+        ];
     }
 
     ###################################################################

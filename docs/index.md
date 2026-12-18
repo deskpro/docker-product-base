@@ -45,6 +45,7 @@ Understanding-oriented. For context and rationale.
 - [Architecture overview](./explanation/architecture.md) — layers, runtime components, how the product image layers on top.
 - [Container boot flow](./explanation/boot-flow.md) — what the entrypoint does, in order, and failure modes at each step.
 - [How configuration reaches the application](./explanation/configuration-flow.md) — env vars, templates, mounted files, and their precedence.
+- [AppArmor confinement of PHP](./explanation/apparmor.md) — the shipped AppArmor policy, its exec/write allowlists, and how to enable and roll it out.
 
 ## Sub-domains
 

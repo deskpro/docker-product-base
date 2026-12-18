@@ -141,6 +141,7 @@ Pool names: `DP_DEFAULT` (general), `DP_BROADCASTER` (long-lived broadcaster), `
 | `PHP_FPM_<POOL>_PM_TYPE` | `ondemand` | Per pool |
 | `PHP_FPM_<POOL>_MAX_CHILDREN` | `20` | Per pool |
 | `PHP_FPM_<POOL>_OVERRIDES` | — | Per pool |
+| `PHP_FPM_APPARMOR_HATS` | `auto` | Global. Switch pools into their AppArmor child profiles: `auto` (only under the `deskpro-container` profile), `true` or `false`. See [AppArmor confinement of PHP](../explanation/apparmor.md). |
 
 ## Email services
 

@@ -741,6 +741,14 @@
     "type": "string"
   },
   {
+    "name": "PHP_FPM_APPARMOR_HATS",
+    "description": "Whether PHP-FPM pools switch their workers into the per-pool AppArmor child profiles (apparmor_hat) from /usr/local/share/deskpro/deskpro.apparmor. 'auto' turns this on only when the container is running under the deskpro-container AppArmor profile, which must be loaded on the host. 'true' forces it on (php-fpm will refuse to start if the profiles are not loaded); 'false' keeps every worker in the deskpro-php-fpm profile. Resolved to true/false at boot by 16-apparmor.sh (the resolved value is only exported to the environment, not written back to /run/container-config).",
+    "type": "string",
+    "default": "auto",
+    "isPrivate": false,
+    "setEnv": false
+  },
+  {
     "name": "PHP_FPM_DP_ASSETS_MAX_CHILDREN",
     "description": "pm.max_children setting for dp_assets PHP FPM pool.",
     "type": "integer",
