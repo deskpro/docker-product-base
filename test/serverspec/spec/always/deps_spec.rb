@@ -16,8 +16,9 @@ describe package('supervisor') do
   it { should be_installed }
 end
 
+# This is what proves which release the image shipped.
 describe command('php -v') do
-  its(:stdout) { should contain('PHP 8.3.') }
+  its(:stdout) { should include('PHP 8.3.38 ') }
 end
 
 describe command('gomplate -v') do
